@@ -15,7 +15,7 @@ library(colorspace)
 
 ```{r}
 
-img_path <- "/Users/ferdibrause/Library/Mobile Documents/com~apple~CloudDocs/Bildung/Uni/Computational Methods for Statistics and Data Science/Final project/1B7A38AD-ED14-400A-A213-4D487A2A23FC_1_105_c.jpeg"
+img_path <- "data/marie_testset0/IMG_9636.jpeg"
 
 scale_factor <- 0.25          # reduce image size
 number_of_superpixels <- 1000  # desired number of superpixels
