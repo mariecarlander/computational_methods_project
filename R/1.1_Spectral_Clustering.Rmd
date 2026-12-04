@@ -1,0 +1,427 @@
+---
+title: "Project - 1.1 Spectral Clustering"
+author: "Pierre"
+date: "2026-12-02"
+output: pdf_document
+---
+
+## 1.1 Basic Algorithm: Spectral Clustering
+
+We implement the image segmentation pipeline from Lecture 14, especially
+slides 12, 35, 39-40 and 42-44. Each pixel is a graph vertex. Nearby pixels
+with similar intensities receive large edge weights. Graph-Laplacian
+eigenvectors provide a spectral embedding, which is clustered by k-means.
+This groups pixels into regions; it does not compress the image.
+
+All code is contained in this document. Graph construction, Laplacian
+construction, row normalization, Lloyd's k-means, and label reconstruction
+are implemented explicitly. Base R's `eigen()` is used only as a symmetric
+numerical eigensolver: no ready-made spectral clustering or k-means routine
+is used. The lecture specifies the eigenproblem but not its numerical solver.
+
+### i) Read and display the image
+
+The example uses an image already present in the group's repository.
+Install `jpeg`, `knitr`, and `rmarkdown` if needed. PDF rendering additionally
+requires LaTeX. Run chunks in order from the repository root or the `R` folder.
+
+```{r setup, include=FALSE}
+repo_root <- if (dir.exists("data/marie_testset0")) "." else ".."
+knitr::opts_chunk$set(error = FALSE, fig.width = 9, fig.height = 4)
+```
+
+```{r image}
+# Install once in the console: install.packages("jpeg")
+image_path <- file.path(repo_root, "data", "marie_testset0", "IMG_9999.jpg")
+photo <- jpeg::readJPEG(image_path)
+if (length(dim(photo)) == 2) {
+  original <- photo
+} else {
+  original <- 0.299 * photo[, , 1] + 0.587 * photo[, , 2] +
+              0.114 * photo[, , 3]
+}
+
+# Dense eigen decomposition is expensive: start with a small image.
+# This is nearest-neighbor subsampling, not an anti-aliased image resize.
+max_side <- 50L
+scale <- min(1, max_side / max(dim(original)))
+height <- max(1L, round(nrow(original) * scale))
+width <- max(1L, round(ncol(original) * scale))
+rows <- round(seq(1, nrow(original), length.out = height))
+cols <- round(seq(1, ncol(original), length.out = width))
+A <- original[rows, cols, drop = FALSE]
+stopifnot(all(is.finite(A)), all(A >= 0), all(A <= 1))
+
+plot_gray <- function(A, title = "") {
+  # Bound display resolution only; the segmentation input is unchanged.
+  display_scale <- min(1, 256 / max(dim(A)))
+  rr <- round(seq(1, nrow(A), length.out = max(1, round(nrow(A) * display_scale))))
+  cc <- round(seq(1, ncol(A), length.out = max(1, round(ncol(A) * display_scale))))
+  displayed <- A[rr, cc, drop = FALSE]
+  displayed[] <- pmin(1, pmax(0, displayed))
+  image(seq_len(ncol(displayed)), seq_len(nrow(displayed)),
+        t(displayed[nrow(displayed):1, , drop = FALSE]),
+        col = gray.colors(256, start = 0, end = 1), zlim = c(0, 1),
+        axes = FALSE, xlab = "", ylab = "", asp = 1, main = title)
+}
+old_par <- par(mfrow = c(1, 2), mar = c(1, 1, 2, 1))
+plot_gray(original, "Original grayscale (preview)")
+plot_gray(A, paste("Working image:", nrow(A), "x", ncol(A)))
+par(old_par)
+```
+
+The baseline processes the working image. Comparisons with LSC must use the
+same input resolution, or explicitly distinguish the resolutions and their
+costs. The small default keeps this educational dense implementation usable.
+
+### ii) Construct the pixel similarity graph
+
+Let $N=mn$ be the number of pixels. R stores matrix entries column by column,
+so pixel $(r,c)$ has index $i=r+(c-1)m$. We use this ordering consistently.
+
+For connected pixels, Lecture 14 (slide 44) defines
+
+$$w_{ij}=\exp\left(-\frac{\|x_i-x_j\|^2}{\sigma_{dist}^2}\right)
+          \exp\left(-\frac{|I_i-I_j|^2}{\sigma_{int}^2}\right).$$
+
+Positions are measured in pixels of the working image. There is no factor
+of two in these denominators. We exclude self-edges, set non-neighbor
+weights to zero, and ensure $W=W^T$. Four-neighbor graphs connect horizontal
+and vertical neighbors; eight-neighbor graphs also connect diagonals.
+
+```{r graph}
+build_weights <- function(A, neighbors = 8L, sigma_dist = 1.5,
+                          sigma_int = 0.15) {
+  stopifnot(is.matrix(A), is.numeric(A), all(is.finite(A)),
+            all(dim(A) > 0), neighbors %in% c(4L, 8L),
+            is.finite(sigma_dist), sigma_dist > 0,
+            is.finite(sigma_int), sigma_int > 0)
+  m <- nrow(A)
+  n <- ncol(A)
+  W <- matrix(0, m * n, m * n)
+  # Visit each undirected edge once, then fill both symmetric entries.
+  offsets <- rbind(c(1L, 0L), c(0L, 1L))
+  if (neighbors == 8L) offsets <- rbind(offsets, c(1L, 1L), c(-1L, 1L))
+  for (c in seq_len(n)) {
+    for (r in seq_len(m)) {
+      i <- r + (c - 1L) * m
+      for (s in seq_len(nrow(offsets))) {
+        rr <- r + offsets[s, 1L]
+        cc <- c + offsets[s, 2L]
+        if (rr >= 1L && rr <= m && cc >= 1L && cc <= n) {
+          j <- rr + (cc - 1L) * m
+          spatial_sq <- sum(offsets[s, ]^2)
+          intensity_sq <- (A[r, c] - A[rr, cc])^2
+          weight <- exp(-spatial_sq / sigma_dist^2 -
+                        intensity_sq / sigma_int^2)
+          W[i, j] <- W[j, i] <- weight
+        }
+      }
+    }
+  }
+  W
+}
+```
+
+### iii) Implement the k-means algorithm
+
+Slide 35 alternates nearest-center assignments and cluster-mean updates.
+Our implementation follows these steps, using several random initializations
+and retaining the converged run with the smallest within-cluster sum of
+squares. Empty clusters are repaired by moving a high-error point from a
+cluster containing at least two points.
+
+```{r kmeans}
+kmeans_manual <- function(X, k, nstart = 5L, max_iter = 300L) {
+  stopifnot(is.matrix(X), all(is.finite(X)), k >= 1, k <= nrow(X),
+            k == as.integer(k), nstart >= 1, max_iter >= 1)
+  N <- nrow(X)
+  best <- NULL
+  for (start in seq_len(nstart)) {
+    centers <- X[sample.int(N, k), , drop = FALSE]
+    previous <- integer(N)
+    converged <- FALSE
+    for (iter in seq_len(max_iter)) {
+      distances <- matrix(0, N, k)
+      for (g in seq_len(k)) {
+        difference <- sweep(X, 2, centers[g, ], "-")
+        distances[, g] <- rowSums(difference^2)
+      }
+      labels <- max.col(-distances, ties.method = "first")
+      counts <- tabulate(labels, nbins = k)
+      for (g in which(counts == 0L)) {
+        candidates <- which(counts[labels] > 1L)
+        losses <- distances[cbind(candidates, labels[candidates])]
+        chosen <- candidates[which.max(losses)]
+        donor <- labels[chosen]
+        labels[chosen] <- g
+        counts[donor] <- counts[donor] - 1L
+        counts[g] <- 1L
+      }
+      for (g in seq_len(k)) {
+        centers[g, ] <- colMeans(X[labels == g, , drop = FALSE])
+      }
+      if (identical(labels, previous)) {
+        converged <- TRUE
+        break
+      }
+      previous <- labels
+    }
+    objective <- sum((X - centers[labels, , drop = FALSE])^2)
+    if (converged && (is.null(best) || objective < best$objective)) {
+      best <- list(labels = labels, centers = centers,
+                   objective = objective, iterations = iter, converged = TRUE)
+    }
+  }
+  if (is.null(best)) stop("No k-means start converged; increase max_iter.")
+  best
+}
+```
+
+### iv) Laplacian, eigenvectors, and segmentation
+
+The weighted degrees are $d_i=\sum_jw_{ij}$ and $D=\operatorname{diag}(d_i)$.
+The two lecture variants are
+
+$$L=D-W,\qquad L_{sym}=I-D^{-1/2}WD^{-1/2}.$$
+
+We select the eigenvectors associated with the **smallest** $k$ eigenvalues,
+including the zero eigenvalue. Each pixel becomes one row of an $N\times k$
+embedding. For the normalized variant only, each nonzero row is divided by
+its Euclidean norm before k-means (slide 40).
+
+Isolated vertices are handled separately as singleton clusters (slides 18-19).
+They consume part of the requested cluster count. If there are not enough
+clusters to keep them separate and cluster the remaining graph, we raise an
+explicit error. Very small bandwidths can cause numerical underflow and
+create such isolated vertices.
+
+```{r spectral}
+spectral_segment <- function(A, k = 3L, normalized = TRUE, neighbors = 8L,
+                             sigma_dist = 1.5, sigma_int = 0.15,
+                             nstart = 5L, seed = 123L) {
+  stopifnot(length(k) == 1L, k >= 1, k <= length(A), k == as.integer(k))
+  set.seed(seed)
+  timing <- system.time({
+    W <- build_weights(A, neighbors, sigma_dist, sigma_int)
+    degrees <- rowSums(W)
+    isolated <- which(degrees == 0)
+    active <- which(degrees > 0)
+    labels <- integer(length(A))
+    if (length(isolated)) labels[isolated] <- seq_along(isolated)
+    remaining_k <- k - length(isolated)
+    selected_values <- numeric(0)
+    eigen_residual <- 0
+    orthogonality_error <- 0
+    km_objective <- 0
+    km_iterations <- 0L
+    laplacian_zero_error <- 0
+    if (!length(active)) {
+      if (k != length(A)) stop("Every pixel is isolated: use one cluster per pixel.")
+    } else {
+      if (remaining_k < 1 || remaining_k > length(active)) {
+        stop("Insufficient or invalid cluster budget after isolating zero-degree pixels.")
+      }
+      Wa <- W[active, active, drop = FALSE]
+      d <- degrees[active]
+      if (normalized) {
+        L <- diag(length(active)) - Wa / sqrt(outer(d, d))
+        zero_vector <- sqrt(d)
+      } else {
+        L <- diag(d, nrow = length(d)) - Wa
+        zero_vector <- rep(1, length(active))
+      }
+      laplacian_zero_error <- max(abs(L %*% zero_vector))
+      # Base R returns eigenvalues in decreasing order: reorder explicitly.
+      eig <- eigen(L, symmetric = TRUE)
+      indices <- order(eig$values)[seq_len(remaining_k)]
+      Q <- eig$vectors[, indices, drop = FALSE]
+      selected_values <- eig$values[indices]
+      eigen_residual <- max(abs(L %*% Q -
+                                 sweep(Q, 2, selected_values, "*")))
+      orthogonality_error <- max(abs(crossprod(Q) - diag(remaining_k)))
+      embedding <- Q
+      if (normalized) {
+        row_norms <- sqrt(rowSums(Q^2))
+        nonzero <- row_norms > 0
+        embedding[nonzero, ] <- sweep(Q[nonzero, , drop = FALSE],
+                                      1, row_norms[nonzero], "/")
+      }
+      km <- kmeans_manual(embedding, remaining_k, nstart = nstart)
+      labels[active] <- km$labels + length(isolated)
+      km_objective <- km$objective
+      km_iterations <- km$iterations
+    }
+    label_image <- matrix(labels, nrow(A), ncol(A))
+    # Summarize each segment by its mean grayscale intensity.
+    means <- vapply(seq_len(k), function(g) mean(A[labels == g]), numeric(1))
+    mean_image <- matrix(means[labels], nrow(A), ncol(A))
+  })
+  list(labels = label_image, mean_image = mean_image,
+       eigenvalues = selected_values, eigen_residual = eigen_residual,
+       orthogonality_error = orthogonality_error,
+       laplacian_zero_error = laplacian_zero_error,
+       isolated = length(isolated), km_objective = km_objective,
+       km_iterations = km_iterations, elapsed = unname(timing["elapsed"]),
+       graph_bytes = as.numeric(object.size(W)))
+}
+```
+
+### v) Run the baseline and display its results
+
+```{r run}
+
+k <- 2L
+sigma_int <- 0.08
+
+fit <- spectral_segment(
+  A,
+  k = k,
+  normalized = TRUE,
+  neighbors = 8,
+  sigma_dist = 1.5,
+  sigma_int = sigma_int
+)
+
+#fit <- spectral_segment(A, k, normalized = TRUE, neighbors = neighbors,
+#                        sigma_dist = sigma_dist, sigma_int = sigma_int)
+fit$eigenvalues
+```
+
+```{r displays, fig.width=10, fig.height=4}
+old_par <- par(mfrow = c(1, 3), mar = c(1, 1, 2, 1))
+plot_gray(A, "Working image")
+image(seq_len(ncol(A)), seq_len(nrow(A)),
+      t(fit$labels[nrow(A):1, , drop = FALSE]),
+      col = hcl.colors(k, "Dark 3"), zlim = c(0.5, k + 0.5),
+      axes = FALSE, xlab = "", ylab = "", asp = 1, main = "Cluster labels")
+plot_gray(fit$mean_image, "Segment mean intensities")
+par(old_par)
+```
+
+Label colors are arbitrary. The mean-intensity image visualizes the regions;
+it is not the objective optimized by spectral clustering. The algorithm
+neither identifies semantic objects nor guarantees connected output regions.
+On this low-resolution example, the normalized result mainly forms broad
+spatial regions, while their mean intensities are close. This illustrates
+that a local similarity graph can emphasize spatial grouping when intensity
+contrast is weak. It should not be interpreted as successful object detection.
+A higher working resolution and a parameter study are needed for stronger
+conclusions about image boundaries.
+
+```{r diagnostics}
+diagnostics <- data.frame(
+  pixels = length(A), clusters = k, isolated_pixels = fit$isolated,
+  runtime_seconds = fit$elapsed,
+  W_storage_MiB = fit$graph_bytes / 1024^2,
+  eigen_residual = fit$eigen_residual,
+  orthogonality_error = fit$orthogonality_error,
+  kmeans_iterations = fit$km_iterations
+)
+knitr::kable(diagnostics, digits = 8)
+```
+
+Timing includes graph construction, Laplacian construction, eigensolving,
+eigenvector diagnostics, k-means and reconstruction of label/mean images.
+File reading, grayscale conversion, resizing and plotting are excluded.
+`W_storage_MiB` measures only one matrix, not peak process memory.
+
+### vi) Compare lecture variants and check correctness
+
+```{r variants}
+unnormalized_fit <- spectral_segment(A, k, normalized = FALSE,
+                                     neighbors = neighbors,
+                                     sigma_dist = sigma_dist,
+                                     sigma_int = sigma_int)
+old_par <- par(mfrow = c(1, 2), mar = c(1, 1, 2, 1))
+plot_gray(unnormalized_fit$mean_image, "Unnormalized Laplacian")
+plot_gray(fit$mean_image, "Normalized Laplacian")
+par(old_par)
+```
+
+The normalized variant balances graph volume rather than pixel count.
+Differences in these images are observations on one example, not evidence
+that one variant is always better. A complete comparison belongs to section
+1.3 and should vary images, resolution and parameters.
+
+```{r checks}
+# Check neighborhood construction against the expected 2-by-2 grid.
+W4 <- build_weights(matrix(0.5, 2, 2), neighbors = 4)
+W8 <- build_weights(matrix(0.5, 2, 2), neighbors = 8)
+stopifnot(isSymmetric(W4), all(diag(W4) == 0),
+          all(rowSums(W4 > 0) == 2), all(rowSums(W8 > 0) == 3))
+stopifnot(abs(W4[1, 2] - exp(-1 / 1.5^2)) < 1e-12)
+
+# Verify labels, eigenpairs and the known Laplacian null vector.
+for (result in list(fit, unnormalized_fit)) {
+  stopifnot(all(dim(result$labels) == dim(A)),
+            length(unique(as.vector(result$labels))) == k,
+            result$eigen_residual < 1e-8,
+            result$orthogonality_error < 1e-8,
+            result$laplacian_zero_error < 1e-8)
+}
+
+# A clear two-region synthetic image should be separated correctly.
+toy <- cbind(matrix(0.1, 4, 3), matrix(0.9, 4, 3))
+for (normal in c(FALSE, TRUE)) {
+  toy_fit <- spectral_segment(toy, 2, normalized = normal, sigma_int = 0.2)
+  stopifnot(length(unique(as.vector(toy_fit$labels[, 1:3]))) == 1,
+            length(unique(as.vector(toy_fit$labels[, 4:6]))) == 1,
+            toy_fit$labels[1, 1] != toy_fit$labels[1, 6])
+}
+
+# Extreme bandwidth: two isolated vertices are returned as two singletons.
+isolated_fit <- spectral_segment(matrix(c(0, 1), 1, 2), 2, sigma_int = 1e-4)
+stopifnot(isolated_fit$isolated == 2,
+          length(unique(as.vector(isolated_fit$labels))) == 2)
+```
+```{r}
+# Count pixels in each segment
+table(fit$labels)
+
+# Inspect the smallest Laplacian eigenvalues
+fit$eigenvalues
+```
+
+### vii) Computational complexity (Methods A / implementation section IV)
+
+Let $N=mn$, $q\in\{4,8\}$ be the neighborhood size, $k$ the requested
+number of clusters, $T$ the number of Lloyd iterations and $s$ the number
+of random starts. The embedding has at most $k$ columns.
+
+| Stage | Time | Storage |
+|:--|:--|:--|
+| Allocate dense weights and fill local edges | $O(N^2+Nq)$ | $O(N^2)$ |
+| Degrees and dense Laplacian | $O(N^2)$ | $O(N^2)$ |
+| Full symmetric eigendecomposition | $O(N^3)$ | $O(N^2)$ |
+| Select and normalize embedding rows | $O(Nk)$ | $O(Nk)$ |
+| Eigenpair residual diagnostics | $O(N^2k)$ | $O(Nk)$ additional |
+| Lloyd k-means, including restarts | $O(sTNk^2)$ | $O(Nk+k^2)$ |
+| Label and mean-intensity reconstruction | $O(Nk)$ | $O(N+k)$ |
+
+The dominant total time is $O(N^3+sTNk^2)$ and working memory is
+$O(N^2+Nk+k^2)$, which is $O(N^2)$ for $k\le N$. Several dense matrices
+coexist; $8N^2$ bytes is the approximate payload of **one** double matrix,
+not total memory. Keeping $k$ small does not remove the full eigensolver's
+cubic cost. At $512\times512$ pixels, one dense matrix alone would need
+512 GiB. This explains the small demonstration resolution.
+
+Although each pixel has at most eight neighbors, this implementation stores
+weights densely for readability. A sparse graph needs $O(Nq)$ storage and
+can support a partial eigensolver, but that is not what is benchmarked here.
+
+Smaller $\sigma_{int}$ weakens edges across contrast boundaries; too small a
+value may produce a numerically disconnected graph. Larger values make
+intensity differences less influential. With four neighbors every spatial
+edge has length one, so $\sigma_{dist}$ rescales all weights equally and does
+not change the exact spectral partition. With eight neighbors it also changes
+the relative weights of diagonal and axial edges.
+
+This baseline finds a relaxed graph partition followed by a local k-means
+solution. It does not guarantee a global minimum of Ncut or RatioCut.
+Multiple disconnected components can make the chosen eigenspace ambiguous
+when fewer clusters than components are requested. Results should be
+interpreted together with the graph parameters and initialization.
+
+Source: Ailin Zhang, Lecture 14, *Eigenvectors / Eigenvalues Application:
+Image Segmentation*, slides 12, 18-19, 25, 35, 39-44.
