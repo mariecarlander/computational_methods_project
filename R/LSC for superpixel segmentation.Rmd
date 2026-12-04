@@ -15,7 +15,7 @@ library(colorspace)
 
 ```{r}
 
-img_path <- "data/marie_testset0/IMG_9636.jpeg"
+img_path <- "/Users/ferdibrause/Library/Mobile Documents/com~apple~CloudDocs/Bildung/Uni/Computational Methods for Statistics and Data Science/Final project/1B7A38AD-ED14-400A-A213-4D487A2A23FC_1_105_c.jpeg"
 
 scale_factor <- 0.25          # reduce image size
 number_of_superpixels <- 1000  # desired number of superpixels
@@ -229,14 +229,28 @@ for (iteration in 1:maximum_iterations) {
   }
 
   # update means (labels)
+  cluster_sum_features <- matrix(0, nrow = number_of_superpixels, ncol = 10)
+  cluster_sum_weights <- rep(0, number_of_superpixels)
+  cluster_sum_rows <- rep(0, number_of_superpixels)
+  cluster_sum_cols <- rep(0, number_of_superpixels)
+  cluster_size <- rep(0, number_of_superpixels)
+  
+  for (pixel_number in 1:number_of_pixels) {
+    k <- pixel_label[pixel_number]
+    if (k > 0) {
+      cluster_sum_features[k, ] <- cluster_sum_features[k, ] + weighted_features[pixel_number, ]
+      cluster_sum_weights[k] <- cluster_sum_weights[k] + pixel_weights[pixel_number]
+      cluster_sum_rows[k] <- cluster_sum_rows[k] + pixel_row[pixel_number]
+      cluster_sum_cols[k] <- cluster_sum_cols[k] + pixel_col[pixel_number]
+      cluster_size[k] <- cluster_size[k] + 1
+    }
+  }
+  
   for (k in 1:number_of_superpixels) {
-    members <- which(pixel_label == k)
-    if (length(members) > 0) {
-      
-      cluster_means[k, ] <- colSums(weighted_features[members, , drop = FALSE]) /
-        sum(pixel_weights[members])
-      center_row[k] <- mean(pixel_row[members])
-      center_col[k] <- mean(pixel_col[members])
+    if (cluster_size[k] > 0) {
+      cluster_means[k, ] <- cluster_sum_features[k, ] / cluster_sum_weights[k]
+      center_row[k] <- cluster_sum_rows[k] / cluster_size[k]
+      center_col[k] <- cluster_sum_cols[k] / cluster_size[k]
     }
   }
 
@@ -309,7 +323,16 @@ for (pixel_number in 1:number_of_pixels) {
 
 # merge small components
 minimum_size <- (number_of_pixels / number_of_superpixels) / 4
-small_components <- which(component_size < minimum_size)
+is_small <- component_size < minimum_size
+small_components <- which(is_small)
+
+member_lists <- vector("list", number_of_components)
+for (pixel_number in 1:number_of_pixels) {
+  component <- component_label[pixel_number]
+  if (is_small[component]) {
+    member_lists[[component]] <- c(member_lists[[component]], pixel_number)
+  }
+}
 
 for (small_component in small_components) {
 
@@ -317,7 +340,7 @@ for (small_component in small_components) {
     next
   }
 
-  members <- which(component_label == small_component)
+  members <- member_lists[[small_component]]
 
   neighbor_components <- c()
   for (pixel_number in members) {
@@ -330,8 +353,7 @@ for (small_component in small_components) {
   neighbor_components <- unique(neighbor_components)
 
   if (length(neighbor_components) > 0) {
-    
-    # choose the closest neighbor
+    # choose the closest neighbor in the 10-dimensional feature space
     small_mean <- component_sum_features[small_component, ] / component_sum_weights[small_component]
     smallest_distance <- Inf
     best_neighbor <- neighbor_components[1]
@@ -346,6 +368,9 @@ for (small_component in small_components) {
 
     # merge
     component_label[members] <- best_neighbor
+    if (is_small[best_neighbor]) {
+      member_lists[[best_neighbor]] <- c(member_lists[[best_neighbor]], members)
+    }
     component_size[best_neighbor] <- component_size[best_neighbor] + component_size[small_component]
     component_sum_features[best_neighbor, ] <- component_sum_features[best_neighbor, ] +
       component_sum_features[small_component, ]
@@ -389,15 +414,23 @@ boundary_green[is_boundary] <- 0
 boundary_blue[is_boundary] <- 0
 
 # assign mean color to superpixels
-mean_red <- rep(0, number_of_pixels)
-mean_green <- rep(0, number_of_pixels)
-mean_blue <- rep(0, number_of_pixels)
-for (superpixel in 1:length(remaining_labels)) {
-  members <- which(final_label == superpixel)
-  mean_red[members] <- mean(red_values[members])
-  mean_green[members] <- mean(green_values[members])
-  mean_blue[members] <- mean(blue_values[members])
+number_of_final_superpixels <- length(remaining_labels)
+sum_red <- rep(0, number_of_final_superpixels)
+sum_green <- rep(0, number_of_final_superpixels)
+sum_blue <- rep(0, number_of_final_superpixels)
+superpixel_size <- rep(0, number_of_final_superpixels)
+
+for (pixel_number in 1:number_of_pixels) {
+  superpixel <- final_label[pixel_number]
+  sum_red[superpixel] <- sum_red[superpixel] + red_values[pixel_number]
+  sum_green[superpixel] <- sum_green[superpixel] + green_values[pixel_number]
+  sum_blue[superpixel] <- sum_blue[superpixel] + blue_values[pixel_number]
+  superpixel_size[superpixel] <- superpixel_size[superpixel] + 1
 }
+
+mean_red <- sum_red[final_label] / superpixel_size[final_label]
+mean_green <- sum_green[final_label] / superpixel_size[final_label]
+mean_blue <- sum_blue[final_label] / superpixel_size[final_label]
 
 # plot results
 plot_data_boundaries <- data.frame(x = pixel_col, y = pixel_row,
