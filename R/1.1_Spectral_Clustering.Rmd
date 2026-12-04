@@ -32,7 +32,7 @@ knitr::opts_chunk$set(error = FALSE, fig.width = 9, fig.height = 4)
 
 ```{r image}
 # Install once in the console: install.packages("jpeg")
-image_path <- file.path(repo_root, "data", "marie_testset0", "IMG_9897.jpeg")
+image_path <- file.path(repo_root, "data", "marie_testset0", "IMG_9999.jpg")
 photo <- jpeg::readJPEG(image_path)
 if (length(dim(photo)) == 2) {
   original <- photo
@@ -270,17 +270,17 @@ spectral_segment <- function(A, k = 3L, normalized = TRUE, neighbors = 8L,
 ### v) Run the baseline and display its results
 
 ```{r run}
-k <- 3L
-neighbors <- 8L
-sigma_dist <- 1.5
-sigma_int <- 0.15
+
+k <- 2L
+sigma_int <- 0.08
+
 fit <- spectral_segment(
   A,
-  k = 3,
+  k = k,
   normalized = TRUE,
   neighbors = 8,
   sigma_dist = 1.5,
-  sigma_int = 0.10
+  sigma_int = sigma_int
 )
 
 #fit <- spectral_segment(A, k, normalized = TRUE, neighbors = neighbors,
@@ -374,6 +374,13 @@ for (normal in c(FALSE, TRUE)) {
 isolated_fit <- spectral_segment(matrix(c(0, 1), 1, 2), 2, sigma_int = 1e-4)
 stopifnot(isolated_fit$isolated == 2,
           length(unique(as.vector(isolated_fit$labels))) == 2)
+```
+```{r}
+# Count pixels in each segment
+table(fit$labels)
+
+# Inspect the smallest Laplacian eigenvalues
+fit$eigenvalues
 ```
 
 ### vii) Computational complexity (Methods A / implementation section IV)
