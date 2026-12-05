@@ -21,7 +21,9 @@ is used. The lecture specifies the eigenproblem but not its numerical solver.
 
 ### i) Read and display the image
 
-The example uses an image already present in the group's repository.
+The example uses `IMG_9999.jpg`, a photograph of a white plate on a black
+background. This is a real photograph, distinct from the synthetic image
+used in the validation checks.
 Install `jpeg`, `knitr`, and `rmarkdown` if needed. PDF rendering additionally
 requires LaTeX. Run chunks in order from the repository root or the `R` folder.
 
@@ -41,8 +43,9 @@ if (length(dim(photo)) == 2) {
               0.114 * photo[, , 3]
 }
 
-# Dense eigen decomposition is expensive: start with a small image.
-# This is nearest-neighbor subsampling, not an anti-aliased image resize.
+# Limit the longest side to 50 pixels because the eigensolver uses dense matrices.
+# Select original pixels at approximately uniform intervals; no averaging or
+# anti-aliasing is applied. The current plate image becomes a 33-by-50 matrix.
 max_side <- 50L
 scale <- min(1, max_side / max(dim(original)))
 height <- max(1L, round(nrow(original) * scale))
@@ -232,7 +235,8 @@ spectral_segment <- function(A, k = 3L, normalized = TRUE, neighbors = 8L,
         zero_vector <- rep(1, length(active))
       }
       laplacian_zero_error <- max(abs(L %*% zero_vector))
-      # Base R returns eigenvalues in decreasing order: reorder explicitly.
+      # Use base R for the full symmetric eigendecomposition.
+      # Reorder to select the smallest eigenvalues, including the zero eigenvalue.
       eig <- eigen(L, symmetric = TRUE)
       indices <- order(eig$values)[seq_len(remaining_k)]
       Q <- eig$vectors[, indices, drop = FALSE]
@@ -253,7 +257,8 @@ spectral_segment <- function(A, k = 3L, normalized = TRUE, neighbors = 8L,
       km_iterations <- km$iterations
     }
     label_image <- matrix(labels, nrow(A), ncol(A))
-    # Summarize each segment by its mean grayscale intensity.
+    # Show each segment using its mean input intensity.
+    # This visualization is not the spectral clustering objective.
     means <- vapply(seq_len(k), function(g) mean(A[labels == g]), numeric(1))
     mean_image <- matrix(means[labels], nrow(A), ncol(A))
   })
@@ -271,7 +276,9 @@ spectral_segment <- function(A, k = 3L, normalized = TRUE, neighbors = 8L,
 
 ```{r run}
 
+# Request two groups for the plate/background experiment.
 k <- 2L
+# Set intensity sensitivity for input values in [0,1].
 sigma_int <- 0.08
 
 fit <- spectral_segment(
@@ -283,8 +290,8 @@ fit <- spectral_segment(
   sigma_int = sigma_int
 )
 
-#fit <- spectral_segment(A, k, normalized = TRUE, neighbors = neighbors,
-#                        sigma_dist = sigma_dist, sigma_int = sigma_int)
+# The call above uses eight neighbors and sigma_dist = 1.5 working pixels.
+# The variants chunk also requires global neighbors and sigma_dist variables.
 fit$eigenvalues
 ```
 
@@ -302,12 +309,12 @@ par(old_par)
 Label colors are arbitrary. The mean-intensity image visualizes the regions;
 it is not the objective optimized by spectral clustering. The algorithm
 neither identifies semantic objects nor guarantees connected output regions.
-On this low-resolution example, the normalized result mainly forms broad
-spatial regions, while their mean intensities are close. This illustrates
-that a local similarity graph can emphasize spatial grouping when intensity
-contrast is weak. It should not be interpreted as successful object detection.
-A higher working resolution and a parameter study are needed for stronger
-conclusions about image boundaries.
+For the plate and the settings used here, the segmentation separates the
+bright plate from the dark background. Strong boundary contrast weakens
+connections across the outline relative to connections within each region.
+The staircase boundary reflects the working pixel grid. This favorable
+example does not establish performance on textured scenes such as the swan.
+Reassess this interpretation when changing the image or parameters.
 
 ```{r diagnostics}
 diagnostics <- data.frame(
@@ -339,10 +346,13 @@ plot_gray(fit$mean_image, "Normalized Laplacian")
 par(old_par)
 ```
 
-The normalized variant balances graph volume rather than pixel count.
-Differences in these images are observations on one example, not evidence
-that one variant is always better. A complete comparison belongs to section
-1.3 and should vary images, resolution and parameters.
+The normalized variant uses graph volume, whereas the unnormalized variant
+is associated with the RatioCut relaxation based on vertex count. On the
+plate, the displayed segmentations appear identical; this does not imply
+that the methods are equivalent on other images. These panels show segment
+mean intensities, not the Laplacian matrices. Both calls must use identical
+image and graph parameters for a fair comparison. Section 1.3 should extend
+the experiments to other images, resolutions and parameter settings.
 
 ```{r checks}
 # Check neighborhood construction against the expected 2-by-2 grid.
@@ -361,7 +371,8 @@ for (result in list(fit, unnormalized_fit)) {
             result$laplacian_zero_error < 1e-8)
 }
 
-# A clear two-region synthetic image should be separated correctly.
+# This separate synthetic test contains two constant-intensity rectangles.
+# It checks the pipeline independently of the plate photograph.
 toy <- cbind(matrix(0.1, 4, 3), matrix(0.9, 4, 3))
 for (normal in c(FALSE, TRUE)) {
   toy_fit <- spectral_segment(toy, 2, normalized = normal, sigma_int = 0.2)
@@ -379,7 +390,7 @@ stopifnot(isolated_fit$isolated == 2,
 # Count pixels in each segment
 table(fit$labels)
 
-# Inspect the smallest Laplacian eigenvalues
+# Inspect selected eigenvalues; near-zero values can indicate weakly linked regions.
 fit$eigenvalues
 ```
 
@@ -423,5 +434,3 @@ Multiple disconnected components can make the chosen eigenspace ambiguous
 when fewer clusters than components are requested. Results should be
 interpreted together with the graph parameters and initialization.
 
-Source: Ailin Zhang, Lecture 14, *Eigenvectors / Eigenvalues Application:
-Image Segmentation*, slides 12, 18-19, 25, 35, 39-44.
