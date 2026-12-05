@@ -1,7 +1,11 @@
+# -------------------------------------------------
+#   Shiny app
+# -------------------------------------------------
+
 library(shiny); library(shinythemes); library(ggplot2)
 for (f in list.files("../R", "\\.R$", full.names = TRUE)) source(f)
 
-img_dir <- "../data/images"
+img_dir <- "../data/marie_testset0"
 imgs    <- list.files(img_dir, pattern = "\\.(jpg|jpeg|png)$", ignore.case = TRUE)
 bench   <- if (file.exists("../results/runtime.rds")) readRDS("../results/runtime.rds")
 
