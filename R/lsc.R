@@ -5,21 +5,18 @@ library(colorspace)
 
 ## LSC superpixel segmentation as one function
 
-segment_lsc <- function(img_path,
-                           scale_factor = 0.25,           # reduce image size
-                           number_of_superpixels = 1000,  # desired number of superpixels
+segment_lsc <- function(img,
+                           ratio = 0.75,           # reduce image size
+                           K = 1000,  # desired number of superpixels
                            color_weight = 0.075,          # importance of color
                            space_weight = 1,              # importance of space
                            tau = 2,                       # search window size
-                           maximum_iterations = 20) {
+                           iters = 20) {
 
-  ## Read image file
-
-  img <- load.image(img_path)
 
   # resize image
-  if (scale_factor < 1) {
-    img <- imresize(img, scale = scale_factor)
+  if (ratio < 1) {
+    img <- imresize(img, scale = ratio)
   }
 
   # read values
@@ -89,19 +86,19 @@ segment_lsc <- function(img_path,
   ## Sampling starting points for the k-means algorithm
 
   # create seeds
-  pixels_per_superpixel <- number_of_pixels / number_of_superpixels
+  pixels_per_superpixel <- number_of_pixels / K
   seeds_in_x_direction <- round(width / sqrt(pixels_per_superpixel))
   seeds_in_y_direction <- round(height / sqrt(pixels_per_superpixel))
   seeds_in_x_direction <- max(seeds_in_x_direction, 1)
   seeds_in_y_direction <- max(seeds_in_y_direction, 1)
 
 
-  number_of_superpixels <- seeds_in_x_direction * seeds_in_y_direction  # real K
+  K <- seeds_in_x_direction * seeds_in_y_direction  # real K
   interval_x <- width / seeds_in_x_direction    # vx
   interval_y <- height / seeds_in_y_direction   # vy
 
-  seed_row <- rep(0, number_of_superpixels)
-  seed_col <- rep(0, number_of_superpixels)
+  seed_row <- rep(0, K)
+  seed_col <- rep(0, K)
 
   seed_number <- 0
   for (i in 1:seeds_in_x_direction) {
@@ -135,7 +132,7 @@ segment_lsc <- function(img_path,
     gradient
   }
 
-  for (k in 1:number_of_superpixels) {
+  for (k in 1:K) {
     lowest_gradient <- Inf
     best_row <- seed_row[k]
     best_col <- seed_col[k]
@@ -172,13 +169,13 @@ segment_lsc <- function(img_path,
   window_half_height <- tau * interval_y / 2
 
   # update labels
-  for (iteration in 1:maximum_iterations) {
+  for (iteration in 1:iters) {
 
     old_label <- pixel_label
     best_distance <- rep(Inf, number_of_pixels)
 
     # assign each pixel to the closest mean (label)
-    for (k in 1:number_of_superpixels) {
+    for (k in 1:K) {
 
       row_min <- max(1, round(center_row[k] - window_half_height))
       row_max <- min(height, round(center_row[k] + window_half_height))
@@ -202,11 +199,11 @@ segment_lsc <- function(img_path,
     }
 
     # update means (labels)
-    cluster_sum_features <- matrix(0, nrow = number_of_superpixels, ncol = 10)
-    cluster_sum_weights <- rep(0, number_of_superpixels)
-    cluster_sum_rows <- rep(0, number_of_superpixels)
-    cluster_sum_cols <- rep(0, number_of_superpixels)
-    cluster_size <- rep(0, number_of_superpixels)
+    cluster_sum_features <- matrix(0, nrow = K, ncol = 10)
+    cluster_sum_weights <- rep(0, K)
+    cluster_sum_rows <- rep(0, K)
+    cluster_sum_cols <- rep(0, K)
+    cluster_size <- rep(0, K)
 
     for (pixel_number in 1:number_of_pixels) {
       k <- pixel_label[pixel_number]
@@ -219,7 +216,7 @@ segment_lsc <- function(img_path,
       }
     }
 
-    for (k in 1:number_of_superpixels) {
+    for (k in 1:K) {
       if (cluster_size[k] > 0) {
         cluster_means[k, ] <- cluster_sum_features[k, ] / cluster_sum_weights[k]
         center_row[k] <- cluster_sum_rows[k] / cluster_size[k]
@@ -293,7 +290,7 @@ segment_lsc <- function(img_path,
   }
 
   # merge small components
-  minimum_size <- (number_of_pixels / number_of_superpixels) / 4
+  minimum_size <- (number_of_pixels / K) / 4
   is_small <- component_size < minimum_size
   small_components <- which(is_small)
 
@@ -407,7 +404,7 @@ segment_lsc <- function(img_path,
                   red = red_values,
                   green = green_values,
                   blue = blue_values,
-                  label = final_label,
+                  final_label = final_label,
                   is_boundary = as.numeric(is_boundary),
                   mean_red = mean_red,
                   mean_green = mean_green,
