@@ -1,22 +1,40 @@
-library(imager)
+# ---------------------------------------------------------------
+# Image I/O 
+#   without imager (no X11/XQuartz needed)
+# ---------------------------------------------------------------
 
+# Read a .jpg/.jpeg/.png into an H x W x 3 RGB array in [0,1].
+# max_side: downscale (nearest neighbour) so the longest side is at most this many px.
 load_img <- function(path, max_side = NULL) {
-  im <- imager::load.image(path)
-  if (spectrum(im) == 4) im <- rm.alpha(im)
-  if (spectrum(im) == 1) im <- add.colour(im)
+  # Read image
+  ext <- tolower(tools::file_ext(path))
+  img <- if (ext %in% c("jpg", "jpeg")) jpeg::readJPEG(path) else png::readPNG(path)
+  
+  # grayscale -> RGB
+  if (length(dim(img)) == 2) img <- array(img, c(dim(img), 3))  
+  
+  # drop alpha (transparency)
+  img <- img[, , 1:3, drop = FALSE]   
+  
+  # downscale if needed
   if (!is.null(max_side)) {
-    s <- max_side / max(width(im), height(im))
-    if (s < 1) im <- imresize(im, s)
+    s <- max_side / max(dim(img)[1:2])
+    if (s < 1) {
+      r <- round(seq(1, dim(img)[1], length.out = max(1, round(dim(img)[1] * s))))
+      c <- round(seq(1, dim(img)[2], length.out = max(1, round(dim(img)[2] * s))))
+      img <- img[r, c, , drop = FALSE]
+    }
   }
-  a <- as.array(im)[, , 1, ]          # imager: x, y, c
-  a <- aperm(a, c(2, 1, 3))           # -> H x W x 3
-  pmin(pmax(a, 0), 1)
+  # Output image (H x W x 3 RGB array in [0,1])
+  pmin(pmax(img, 0), 1)
 }
 
+# 
 rgb_to_lab <- function(img) {
   d <- dim(img)
   lab <- grDevices::convertColor(matrix(img, ncol = 3), from = "sRGB", to = "Lab")
-  array(lab, d)                        # L in [0,100], a/b roughly [-128,127]
+  array(lab, d)
 }
 
+# Grayscale
 rgb_to_gray <- function(img) 0.299 * img[, , 1] + 0.587 * img[, , 2] + 0.114 * img[, , 3]

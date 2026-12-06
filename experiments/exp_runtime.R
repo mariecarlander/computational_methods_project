@@ -1,10 +1,16 @@
+# ==================================================================
+# Experiment
+#   Runtime experiment
+# ==================================================================
+
+# Load all R scripts
 for (f in list.files("R", "\\.R$", full.names = TRUE)) source(f)
 library(ggplot2)
 
 imgs  <- list.files("data/marie_testset0", pattern = "\\.(jpe?g|png)$", ignore.case = TRUE, full.names = TRUE)[1:3]
 grid  <- rbind(
-  expand.grid(img = imgs, side = c(40, 60, 80, 100, 120, 150), method = "spectral", rep = 1:3),
-  expand.grid(img = imgs, side = c(40, 80, 150, 240, 321, 481), method = "lsc",      rep = 1:3),
+  expand.grid(img = imgs, side = c(20, 30, 40, 50, 60, 80), method = "spectral", rep = 1, stringsAsFactors = FALSE),
+  expand.grid(img = imgs, side = c(20, 30, 40, 50, 60, 80, 150, 240, 321, 481), method = "lsc", rep = 1, stringsAsFactors = FALSE),
   stringsAsFactors = FALSE)
 
 res <- do.call(rbind, lapply(seq_len(nrow(grid)), function(i) {
@@ -17,7 +23,7 @@ res <- do.call(rbind, lapply(seq_len(nrow(grid)), function(i) {
     run_timed(segment_lsc, im, K = max(25, round(n / 150)))
   data.frame(img = basename(g$img), method = g$method, pixels = n,
              time = r$time, mem = r$mem,
-             est = storage_estimate(n, if (g$method == "spectral") "spectral_sparse" else "lsc"))
+             est = storage_estimate(n, if (g$method == "spectral") "spectral_dense" else "lsc"))
 }))
 saveRDS(res, "results/runtime.rds")
 
