@@ -1,62 +1,45 @@
-## Including librarys
-
-library(imager)
+# LSC superpixels (Person B) - code extracted from "LSC for superpixel segmentation.Rmd"
+# Wrapped in a function; the algorithm code is unchanged.
 library(colorspace)
 
-## LSC superpixel segmentation as one function
-
-segment_lsc <- function(img,
-                           ratio = 0.75,           # reduce image size
-                           K = 1000,  # desired number of superpixels
-                           color_weight = 0.075,          # importance of color
-                           space_weight = 1,              # importance of space
-                           tau = 2,                       # search window size
-                           iters = 20) {
-
-
-  # resize image
-  if (ratio < 1) {
-    img <- imresize(img, scale = ratio)
-  }
-
-  # read values
-  image_array <- as.array(img)
-  width <- dim(image_array)[1]
-  height <- dim(image_array)[2]
+# img: H x W x 3 RGB in [0,1]. Returns H x W label matrix.
+# ratio = colour weight (space weight = 1): higher ratio -> superpixels follow colour more.
+segment_lsc <- function(img, K = 200, ratio = 0.75, iters = 20, tau = 2,
+                        space_weight = 1, verbose = FALSE) {
+  number_of_superpixels <- K
+  color_weight <- ratio
+  maximum_iterations <- iters
+  height <- nrow(img)
+  width <- ncol(img)
   number_of_pixels <- width * height
+  red_matrix <- img[, , 1]
+  green_matrix <- img[, , 2]
+  blue_matrix <- img[, , 3]
+  if (!verbose) cat <- function(...) invisible(NULL)
 
-  red_matrix <- t(image_array[, , 1, 1])
-  green_matrix <- t(image_array[, , 1, 2])
-  blue_matrix <- t(image_array[, , 1, 3])
-
-  cat("Image size:", width, "x", height, "=", number_of_pixels, "pixels\n")
-
-  ## Convert color space and order the pixels
-
+  
   pixel_row <- rep(1:height, times = width)
   pixel_col <- rep(1:width, each = height)
-
+  
   red_values <- as.vector(red_matrix)
   green_values <- as.vector(green_matrix)
   blue_values <- as.vector(blue_matrix)
-
+  
   # convert colorspace
   srgb_colors <- sRGB(R = red_values, G = green_values, B = blue_values)
   lab_colors <- as(srgb_colors, "LAB")
   lab_values <- coords(lab_colors)
-
+  
   # normalize every component to [0, 1]
   l_values <- lab_values[, 1] / 100
   a_values <- (lab_values[, 2] + 128) / 255
   b_values <- (lab_values[, 3] + 128) / 255
   x_values <- (pixel_col - 1) / (width - 1)
   y_values <- (pixel_row - 1) / (height - 1)
-
+  
   lab_normalized <- cbind(l_values, a_values, b_values)
-
-  ## Map each p to a 10-dimensional vector
-
-  # define function
+  
+  # define function 
   w <- function(l, a, b, x, y) {
     half_pi <- pi / 2
     mapped_vector <- c(color_weight * cos(half_pi * l),
@@ -71,35 +54,33 @@ segment_lsc <- function(img,
                        space_weight * sin(half_pi * y))
     mapped_vector
   }
-
+  
   # apply function
   weighted_features <- t(sapply(1:number_of_pixels, function(i) {
     w(l_values[i], a_values[i], b_values[i], x_values[i], y_values[i])
   }))
-
+  
   sum_of_all_vectors <- colSums(weighted_features)
   pixel_weights <- as.vector(weighted_features %*% sum_of_all_vectors)
-
+  
   # eliminate pixel weights
   feature_space <- weighted_features / pixel_weights
-
-  ## Sampling starting points for the k-means algorithm
-
+  
   # create seeds
-  pixels_per_superpixel <- number_of_pixels / K
+  pixels_per_superpixel <- number_of_pixels / number_of_superpixels
   seeds_in_x_direction <- round(width / sqrt(pixels_per_superpixel))
   seeds_in_y_direction <- round(height / sqrt(pixels_per_superpixel))
   seeds_in_x_direction <- max(seeds_in_x_direction, 1)
   seeds_in_y_direction <- max(seeds_in_y_direction, 1)
-
-
-  K <- seeds_in_x_direction * seeds_in_y_direction  # real K
+  
+  
+  number_of_superpixels <- seeds_in_x_direction * seeds_in_y_direction  # real K
   interval_x <- width / seeds_in_x_direction    # vx
   interval_y <- height / seeds_in_y_direction   # vy
-
-  seed_row <- rep(0, K)
-  seed_col <- rep(0, K)
-
+  
+  seed_row <- rep(0, number_of_superpixels)
+  seed_col <- rep(0, number_of_superpixels)
+  
   seed_number <- 0
   for (i in 1:seeds_in_x_direction) {
     for (j in 1:seeds_in_y_direction) {
@@ -110,19 +91,19 @@ segment_lsc <- function(img,
   }
   seed_col <- pmin(pmax(seed_col, 1), width)
   seed_row <- pmin(pmax(seed_row, 1), height)
-
+  
   # move each seed to its lowest gradient neighbor in a 3x3 space
   get_gradient <- function(row, col) {
     row_up <- max(row - 1, 1)
     row_down <- min(row + 1, height)
     col_left <- max(col - 1, 1)
     col_right <- min(col + 1, width)
-
+  
     index_up <- (col - 1) * height + row_up
     index_down <- (col - 1) * height + row_down
     index_left <- (col_left - 1) * height + row
     index_right <- (col_right - 1) * height + row
-
+  
     gradient <- 0
     for (channel in 1:3) {
       gradient <- gradient +
@@ -131,8 +112,8 @@ segment_lsc <- function(img,
     }
     gradient
   }
-
-  for (k in 1:K) {
+  
+  for (k in 1:number_of_superpixels) {
     lowest_gradient <- Inf
     best_row <- seed_row[k]
     best_col <- seed_col[k]
@@ -153,58 +134,55 @@ segment_lsc <- function(img,
     seed_row[k] <- best_row
     seed_col[k] <- best_col
   }
-
-  ## Apply k-means algorithm until convergence
-
   # define start values
   center_row <- seed_row
   center_col <- seed_col
   seed_index <- (seed_col - 1) * height + seed_row
   cluster_means <- feature_space[seed_index, , drop = FALSE]   # K rows, 10 columns
-
+  
   pixel_label <- rep(0, number_of_pixels)
-
+  
   # half size of the search window
   window_half_width <- tau * interval_x / 2
   window_half_height <- tau * interval_y / 2
-
+  
   # update labels
-  for (iteration in 1:iters) {
-
+  for (iteration in 1:maximum_iterations) {
+  
     old_label <- pixel_label
-    best_distance <- rep(Inf, number_of_pixels)
-
+    best_distance <- rep(Inf, number_of_pixels)   
+  
     # assign each pixel to the closest mean (label)
-    for (k in 1:K) {
-
+    for (k in 1:number_of_superpixels) {
+  
       row_min <- max(1, round(center_row[k] - window_half_height))
       row_max <- min(height, round(center_row[k] + window_half_height))
       col_min <- max(1, round(center_col[k] - window_half_width))
       col_max <- min(width, round(center_col[k] + window_half_width))
-
+  
       window_rows <- row_min:row_max
       window_cols <- col_min:col_max
-
+      
       window_pixels <- as.vector(outer(window_rows, (window_cols - 1) * height, "+"))
-
+  
       distance <- rep(0, length(window_pixels))
       for (dimension in 1:10) {
         distance <- distance +
           (feature_space[window_pixels, dimension] - cluster_means[k, dimension])^2
       }
-
+  
       is_closer <- distance < best_distance[window_pixels]
       best_distance[window_pixels[is_closer]] <- distance[is_closer]
       pixel_label[window_pixels[is_closer]] <- k
     }
-
+  
     # update means (labels)
-    cluster_sum_features <- matrix(0, nrow = K, ncol = 10)
-    cluster_sum_weights <- rep(0, K)
-    cluster_sum_rows <- rep(0, K)
-    cluster_sum_cols <- rep(0, K)
-    cluster_size <- rep(0, K)
-
+    cluster_sum_features <- matrix(0, nrow = number_of_superpixels, ncol = 10)
+    cluster_sum_weights <- rep(0, number_of_superpixels)
+    cluster_sum_rows <- rep(0, number_of_superpixels)
+    cluster_sum_cols <- rep(0, number_of_superpixels)
+    cluster_size <- rep(0, number_of_superpixels)
+    
     for (pixel_number in 1:number_of_pixels) {
       k <- pixel_label[pixel_number]
       if (k > 0) {
@@ -215,15 +193,15 @@ segment_lsc <- function(img,
         cluster_size[k] <- cluster_size[k] + 1
       }
     }
-
-    for (k in 1:K) {
+    
+    for (k in 1:number_of_superpixels) {
       if (cluster_size[k] > 0) {
         cluster_means[k, ] <- cluster_sum_features[k, ] / cluster_sum_weights[k]
         center_row[k] <- cluster_sum_rows[k] / cluster_size[k]
         center_col[k] <- cluster_sum_cols[k] / cluster_size[k]
       }
     }
-
+  
     # amount of pixels, which changed their cluster
     changed_pixels <- sum(pixel_label != old_label)
     cat("Iteration", iteration, ": changed pixels =", changed_pixels, "\n")
@@ -231,9 +209,6 @@ segment_lsc <- function(img,
       break
     }
   }
-
-  ## Merge small superpixels with their neighbours
-
   # get neighbors
   get_neighbors <- function(pixel_number) {
     current_row <- pixel_row[pixel_number]
@@ -245,18 +220,18 @@ segment_lsc <- function(img,
     if (current_col < width) neighbors <- c(neighbors, pixel_number + height)
     neighbors
   }
-
+  
   # amount of connected components
   component_label <- rep(0, number_of_pixels)
   queue <- rep(0, number_of_pixels)
   number_of_components <- 0
-
+  
   for (start_pixel in 1:number_of_pixels) {
     if (component_label[start_pixel] == 0) {
       number_of_components <- number_of_components + 1
       cluster_of_start <- pixel_label[start_pixel]
       component_label[start_pixel] <- number_of_components
-
+  
       queue[1] <- start_pixel
       queue_head <- 1
       queue_tail <- 1
@@ -274,12 +249,12 @@ segment_lsc <- function(img,
     }
   }
   cat("Connected components found:", number_of_components, "\n")
-
+  
   # porperties of each component
   component_size <- rep(0, number_of_components)
   component_sum_features <- matrix(0, nrow = number_of_components, ncol = 10)
   component_sum_weights <- rep(0, number_of_components)
-
+  
   for (pixel_number in 1:number_of_pixels) {
     component <- component_label[pixel_number]
     component_size[component] <- component_size[component] + 1
@@ -288,12 +263,12 @@ segment_lsc <- function(img,
     component_sum_weights[component] <- component_sum_weights[component] +
       pixel_weights[pixel_number]
   }
-
+  
   # merge small components
-  minimum_size <- (number_of_pixels / K) / 4
+  minimum_size <- (number_of_pixels / number_of_superpixels) / 4
   is_small <- component_size < minimum_size
   small_components <- which(is_small)
-
+  
   member_lists <- vector("list", number_of_components)
   for (pixel_number in 1:number_of_pixels) {
     component <- component_label[pixel_number]
@@ -301,15 +276,15 @@ segment_lsc <- function(img,
       member_lists[[component]] <- c(member_lists[[component]], pixel_number)
     }
   }
-
+  
   for (small_component in small_components) {
-
+  
     if (component_size[small_component] == 0 || component_size[small_component] >= minimum_size) {
       next
     }
-
+  
     members <- member_lists[[small_component]]
-
+  
     neighbor_components <- c()
     for (pixel_number in members) {
       for (neighbor in get_neighbors(pixel_number)) {
@@ -319,7 +294,7 @@ segment_lsc <- function(img,
       }
     }
     neighbor_components <- unique(neighbor_components)
-
+  
     if (length(neighbor_components) > 0) {
       # choose the closest neighbor in the 10-dimensional feature space
       small_mean <- component_sum_features[small_component, ] / component_sum_weights[small_component]
@@ -333,7 +308,7 @@ segment_lsc <- function(img,
           best_neighbor <- candidate
         }
       }
-
+  
       # merge
       component_label[members] <- best_neighbor
       if (is_small[best_neighbor]) {
@@ -347,68 +322,11 @@ segment_lsc <- function(img,
       component_size[small_component] <- 0
     }
   }
-
+  
   # order remaining labels
   remaining_labels <- unique(component_label)
   final_label <- match(component_label, remaining_labels)
   cat("Final number of superpixels:", length(remaining_labels), "\n")
 
-  ## Show the results
-
-  label_matrix <- matrix(final_label, nrow = height, ncol = width)
-
-  # identify boundary pixels
-  is_boundary <- rep(FALSE, number_of_pixels)
-  for (row in 1:height) {
-    for (col in 1:width) {
-      pixel_number <- (col - 1) * height + row
-      if (col < width && label_matrix[row, col] != label_matrix[row, col + 1]) {
-        is_boundary[pixel_number] <- TRUE
-      }
-      if (row < height && label_matrix[row, col] != label_matrix[row + 1, col]) {
-        is_boundary[pixel_number] <- TRUE
-      }
-    }
-  }
-
-  # color boundaries
-  boundary_red <- red_values
-  boundary_green <- green_values
-  boundary_blue <- blue_values
-  boundary_red[is_boundary] <- 1
-  boundary_green[is_boundary] <- 0
-  boundary_blue[is_boundary] <- 0
-
-  # assign mean color to superpixels
-  number_of_final_superpixels <- length(remaining_labels)
-  sum_red <- rep(0, number_of_final_superpixels)
-  sum_green <- rep(0, number_of_final_superpixels)
-  sum_blue <- rep(0, number_of_final_superpixels)
-  superpixel_size <- rep(0, number_of_final_superpixels)
-
-  for (pixel_number in 1:number_of_pixels) {
-    superpixel <- final_label[pixel_number]
-    sum_red[superpixel] <- sum_red[superpixel] + red_values[pixel_number]
-    sum_green[superpixel] <- sum_green[superpixel] + green_values[pixel_number]
-    sum_blue[superpixel] <- sum_blue[superpixel] + blue_values[pixel_number]
-    superpixel_size[superpixel] <- superpixel_size[superpixel] + 1
-  }
-
-  mean_red <- sum_red[final_label] / superpixel_size[final_label]
-  mean_green <- sum_green[final_label] / superpixel_size[final_label]
-  mean_blue <- sum_blue[final_label] / superpixel_size[final_label]
-
-  ## Return results
-  result <- cbind(row = pixel_row,
-                  col = pixel_col,
-                  red = red_values,
-                  green = green_values,
-                  blue = blue_values,
-                  final_label = final_label,
-                  is_boundary = as.numeric(is_boundary),
-                  mean_red = mean_red,
-                  mean_green = mean_green,
-                  mean_blue = mean_blue)
-
-  return(result)
+  matrix(final_label, nrow = height, ncol = width)
 }
