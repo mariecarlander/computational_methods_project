@@ -34,7 +34,7 @@ knitr::opts_chunk$set(error = FALSE, fig.width = 9, fig.height = 4)
 
 ```{r image}
 # Install once in the console: install.packages("jpeg")
-image_path <- file.path(repo_root, "data", "images", "IMG_9636.jpeg")
+image_path <- file.path(repo_root, "data", "images", "IMG_9999.jpg")
 photo <- jpeg::readJPEG(image_path)
 if (length(dim(photo)) == 2) {
   original <- photo
@@ -277,7 +277,7 @@ spectral_segment <- function(A, k = 9L, normalized = TRUE, neighbors = 8L,
 ```{r run}
 
 # Request two groups for the plate/background experiment.
-k <- 9L
+k <- 2L
 # Set intensity sensitivity for input values in [0,1].
 sigma_int <- 0.08
 
