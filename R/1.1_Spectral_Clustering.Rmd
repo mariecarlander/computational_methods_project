@@ -28,13 +28,13 @@ Install `jpeg`, `knitr`, and `rmarkdown` if needed. PDF rendering additionally
 requires LaTeX. Run chunks in order from the repository root or the `R` folder.
 
 ```{r setup, include=FALSE}
-repo_root <- if (dir.exists("data/marie_testset0")) "." else ".."
+repo_root <- if (dir.exists("data/images")) "." else ".."
 knitr::opts_chunk$set(error = FALSE, fig.width = 9, fig.height = 4)
 ```
 
 ```{r image}
 # Install once in the console: install.packages("jpeg")
-image_path <- file.path(repo_root, "data", "marie_testset0", "IMG_9999.jpg")
+image_path <- file.path(repo_root, "data", "images", "IMG_9999.jpg")
 photo <- jpeg::readJPEG(image_path)
 if (length(dim(photo)) == 2) {
   original <- photo

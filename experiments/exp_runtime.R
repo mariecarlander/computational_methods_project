@@ -7,7 +7,7 @@
 for (f in list.files("R", "\\.R$", full.names = TRUE)) source(f)
 library(ggplot2)
 
-imgs  <- list.files("data/marie_testset0", pattern = "\\.(jpe?g|png)$", ignore.case = TRUE, full.names = TRUE)[1:3]
+imgs  <- list.files("data/images", pattern = "\\.(jpe?g|png)$", ignore.case = TRUE, full.names = TRUE)[1:3]
 grid  <- rbind(
   expand.grid(img = imgs, side = c(20, 30, 40, 50, 60, 80), method = "spectral", rep = 1, stringsAsFactors = FALSE),
   expand.grid(img = imgs, side = c(20, 30, 40, 50, 60, 80, 150, 240, 321, 481), method = "lsc", rep = 1, stringsAsFactors = FALSE),

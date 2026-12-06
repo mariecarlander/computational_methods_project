@@ -6,7 +6,7 @@
 # Load all R files
 for (f in list.files("R", "\\.R$", full.names = TRUE)) source(f)
 
-img <- load_img("data/marie_testset0/IMG_9636.jpeg", max_side = 240)
+img <- load_img("data/images/IMG_9636.jpeg", max_side = 240)
 
 # Effect of the number of superpixels K
 Ks <- c(10, 100, 300, 800)

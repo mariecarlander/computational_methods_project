@@ -1,8 +1,9 @@
 # Wall time and peak R-heap memory of one call
 run_timed <- function(fun, ...) {
-  base <- sum(gc(reset = TRUE)[, 6])
-  t <- system.time(labels <- fun(...))[["elapsed"]] 
-  peak <- sum(gc()[, 6]) - base
+  # Last gc() column = "max used (Mb)" (column count differs between R versions)
+  g <- gc(reset = TRUE); base <- sum(g[, ncol(g)])
+  t <- system.time(labels <- fun(...))[["elapsed"]]
+  g <- gc();             peak <- sum(g[, ncol(g)]) - base
   list(labels = labels, time = t, mem = peak)       # mem in MB
 }
 

@@ -15,7 +15,7 @@ library(colorspace)
 
 ```{r}
 
-img_path <- "../data/marie_testset0/IMG_9999.jpg"
+img_path <- "../data/images"
 
 scale_factor <- 0.25          # reduce image size
 number_of_superpixels <- 1000  # desired number of superpixels
