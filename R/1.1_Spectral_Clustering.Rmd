@@ -191,16 +191,16 @@ $$L=D-W,\qquad L_{sym}=I-D^{-1/2}WD^{-1/2}.$$
 We select the eigenvectors associated with the **smallest** $k$ eigenvalues,
 including the zero eigenvalue. Each pixel becomes one row of an $N\times k$
 embedding. For the normalized variant only, each nonzero row is divided by
-its Euclidean norm before k-means (slide 40).
+its Euclidean norm before k-means.
 
-Isolated vertices are handled separately as singleton clusters (slides 18-19).
+Isolated vertices are handled separately as singleton clusters.
 They consume part of the requested cluster count. If there are not enough
 clusters to keep them separate and cluster the remaining graph, we raise an
 explicit error. Very small bandwidths can cause numerical underflow and
 create such isolated vertices.
 
 ```{r spectral}
-spectral_segment <- function(A, k = 3L, normalized = TRUE, neighbors = 8L,
+spectral_segment <- function(A, k = 9L, normalized = TRUE, neighbors = 8L,
                              sigma_dist = 1.5, sigma_int = 0.15,
                              nstart = 5L, seed = 123L) {
   stopifnot(length(k) == 1L, k >= 1, k <= length(A), k == as.integer(k))
@@ -304,6 +304,7 @@ image(seq_len(ncol(A)), seq_len(nrow(A)),
       axes = FALSE, xlab = "", ylab = "", asp = 1, main = "Cluster labels")
 plot_gray(fit$mean_image, "Segment mean intensities")
 par(old_par)
+#fit$labels
 ```
 
 Label colors are arbitrary. The mean-intensity image visualizes the regions;
