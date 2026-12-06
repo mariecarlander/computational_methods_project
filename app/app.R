@@ -24,6 +24,25 @@ for (f in list.files("../R", "\\.R$", full.names = TRUE)) source(f)
 img_dir <- "../data/images"
 imgs    <- list.files(img_dir, pattern = "\\.(jpg|jpeg|png)$", ignore.case = TRUE)
 
+# Description of each example image, shown in the About tab.
+# Add a row here when you add an image to data/images.
+IMG_INFO <- data.frame(
+  File     = c("IMG_9636.jpeg", "IMG_9652.jpeg", "IMG_9897.jpeg", "IMG_9999.jpg"),
+  Content  = c("Koi fish in a green pond",
+               "Ceramic crane relief on a red wall",
+               "Black swan on rippled water",
+               "White plate on a black background"),
+  Source   = c("Own photo (iPhone 16 Pro, Oct 2026)",
+               "Own photo (iPhone 16 Pro, Oct 2026)",
+               "Own photo (iPhone 16 Pro, Oct 2026)",
+               "123RF stock photo, image ID 70167899"),
+  `Original size (px)` = c("4032 x 3024", "4032 x 3024", "4032 x 3024", "450 x 300"),
+  `Why it is included` = c("Many small, colourful objects on a textured background",
+                           "Large uniform regions with sharp colour edges",
+                           "Dark object, reflections and water texture",
+                           "Simple two-region scene with strong contrast"),
+  check.names = FALSE)
+
 # Runtime results for the Performance tab (made by experiments/exp_runtime.R).
 # NULL if the experiment has not been run yet -> the tab stays empty.
 bench <- if (file.exists("../results/runtime.rds")) readRDS("../results/runtime.rds")
@@ -67,21 +86,53 @@ EXPLORE_LSC      <- list(iters = 20, tau = 2)
 ui <- navbarPage(
   "Image Segmentation Explorer", theme = shinytheme("flatly"),
 
-  # ---- ABOUT tab ----
-  tabPanel("About", fluidRow(column(8, offset = 2,
-    h3("Purpose"),
-    p("Compare pixel-level spectral clustering with Linear Spectral Clustering (LSC) superpixels."),
-    h4("Data"),
-    # Natural images from the Berkeley Segmentation Dataset (BSDS500), 481×321 px?? Maybe switch
-    p("Example images taken by us. You can also upload your own image."),
-    h4("Methods"),
+  # ---- ABOUT tab: information section (what data, where from, purpose) ----
+  tabPanel("About", fluidRow(column(10, offset = 1,
+
+    h3("Image Segmentation Explorer"),
+    p("This dashboard accompanies our STAT 4060J final project (Computational Methods for Statistics ",
+      "and Data Science, SJTU, Fall 2026). It lets you run and compare two image segmentation ",
+      "algorithms that we implemented from scratch in R."),
+
+    h4("Purpose"),
+    p("Image segmentation divides an image into regions of similar pixels. We compare:"),
     tags$ul(
-      tags$li(strong("Spectral clustering: "), "pixel similarity graph → normalized Laplacian → eigenvectors → k-means."),
-      tags$li(strong("LSC: "), "10-D kernel feature map → weighted k-means in local windows → connectivity merge.")),
-    h4("How to use"),
-    p("Explore: pick an image and a method, set the parameters, press Run. ",
-      "Compare: both methods on the same image, resolution and number of segments. ",
-      "Performance: runtime against image size.")
+      tags$li(strong("Spectral clustering"), " (baseline): pixels form a similarity graph; the eigenvectors of its ",
+              "normalized Laplacian are clustered with k-means into k segments."),
+      tags$li(strong("Linear Spectral Clustering (LSC)"), ": pixels are mapped to a 10-dimensional colour and ",
+              "position feature space where weighted k-means produces K small, compact regions (superpixels).")),
+    p("The app shows how the two methods differ in segmentation quality, runtime and memory, and how ",
+      "LSC depends on its parameters."),
+
+    h4("The data"),
+    p("The data are digital images. Each image is an array of pixels, and every pixel has a red, green ",
+      "and blue value between 0 and 1. The app ships with four example images in ",
+      code("data/images"), ":"),
+    tableOutput("data_table"),
+    plotOutput("data_thumbs", height = 170), br(),
+    p("You can also upload your own JPEG or PNG image in the Explore tab. Uploaded images are only ",
+      "used during your session and are not stored."),
+
+    h4("How the data are processed"),
+    tags$ul(
+      tags$li("Images are downscaled before segmentation by keeping evenly spaced rows and columns. ",
+              "Spectral clustering uses small images (20–100 px on the long side) because it stores an ",
+              "N × N matrix for N pixels; LSC uses up to 481 px."),
+      tags$li("Spectral clustering works on the ", strong("grayscale"), " image (brightness only). ",
+              "LSC works on ", strong("colour"), ", converted to the CIELAB colour space."),
+      tags$li("No ground-truth segmentations are used: results are compared visually and by runtime and memory.")),
+
+    h4("How to use the app"),
+    tags$ul(
+      tags$li(strong("Explore: "), "pick an image, choose a method tab, set its parameters and press Run."),
+      tags$li(strong("Compare: "), "run both methods on the same image, resolution and number of segments."),
+      tags$li(strong("Performance: "), "runtime of both methods against image size, from our experiments.")),
+
+    h4("References"),
+    tags$ol(style = "font-size: 90%;",
+      tags$li("J. Chen, Z. Li, B. Huang. Linear Spectral Clustering Superpixel. IEEE Transactions on ",
+              "Image Processing, 26(7), 3317–3330, 2017."),
+      tags$li("Z. Li, J. Chen. Superpixel Segmentation Using Linear Spectral Clustering. CVPR, 1356–1363, 2015."))
   ))),
 
   # ---- EXPLORE tab ----
@@ -168,6 +219,18 @@ server <- function(input, output, session) {
 
   # Boundaries or mean colour, depending on a radio button value
   show_as <- function(view, im, lab) if (view == "bnd") overlay_boundaries(im, lab) else mean_colour_image(im, lab)
+
+
+  # ================= ABOUT =================
+  # Table describing the example images
+  output$data_table <- renderTable(IMG_INFO, striped = TRUE, spacing = "s")
+
+  # Small thumbnails of the example images (in the order of IMG_INFO)
+  output$data_thumbs <- renderPlot({
+    files <- IMG_INFO$File[file.exists(file.path(img_dir, IMG_INFO$File))]
+    par(mfrow = c(1, length(files)))
+    for (f in files) plot_img(load_img(file.path(img_dir, f), 200), f)
+  })
 
 
   # ================= EXPLORE =================

@@ -27,7 +27,15 @@ res <- do.call(rbind, lapply(seq_len(nrow(grid)), function(i) {
 }))
 saveRDS(res, "results/runtime.rds")
 
+# Median over the images at each size = values in the report table
 agg <- aggregate(cbind(time, mem, est) ~ method + pixels, res, median)
+print(agg)
+write.csv(agg, "results/runtime_table.csv", row.names = FALSE)
+
+# Empirical growth rate: slope of log(time) vs log(pixels) (1 = linear, 3 = cubic)
+slopes <- sapply(split(agg, agg$method), function(d) coef(lm(log(time) ~ log(pixels), d))[[2]])
+print(round(slopes, 2))
+saveRDS(slopes, "results/runtime_slopes.rds")
 p <- ggplot(agg, aes(pixels, time, colour = method)) +
   geom_point() + geom_line() + scale_x_log10() + scale_y_log10() +
   labs(x = "Pixels", y = "Runtime (s)", colour = NULL) + theme_bw(base_size = 9)
